@@ -1,6 +1,6 @@
 [project]
 name = "pyfastk"
-version = "0.9.0"
+version = "0.1.0"
 description = "Python bindings for FASTK"
 readme = "README.md"
 authors = [
