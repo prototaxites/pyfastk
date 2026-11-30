@@ -44,14 +44,30 @@ def test_synthetic_table_matches_brute_force(synth):
     assert all(len(kmer) == SYNTH_K for kmer in kmers)
 
 
-def test_iterator_is_lazy_and_repeatable(hap1_db, hap1_counts):
-    it = hap1_db.items()
-    assert iter(it) is it
+def test_items_view_is_streaming_and_repeatable(hap1_db, hap1_counts):
+    view = hap1_db.items()
+    expected = sorted(hap1_counts.items())
+    assert list(view) == expected
+    assert list(view) == expected
+    it = iter(view)
     first = next(it)
     assert first == min(hap1_counts.items())
     rest = dict(itertools.chain([first], it))
     assert rest == hap1_counts
     assert dict(hap1_db.items()) == hap1_counts
+
+
+def test_items_view_len_and_membership(hap1_db, hap1_counts):
+    view = hap1_db.items()
+    assert len(view) == len(hap1_db) == len(hap1_counts)
+    kmer, count = min(hap1_counts.items())
+    assert (kmer, count) in view
+    assert (kmer, count + 1) not in view
+
+
+@pytest.mark.parametrize("bad", ["acgt", "n" * HAP1_K, 1, None])
+def test_items_view_membership_is_false_for_invalid_keys(hap1_db, bad):
+    assert (bad, 1) not in hap1_db.items()
 
 
 def test_missing_table_raises_on_call(tmp_path, hap1_base):
@@ -101,10 +117,19 @@ def test_dict_of_fastk_matches_items(synth):
     assert dict(synth.db) == dict(synth.db.items())
 
 
-def test_len_keys_and_iter_check_table_on_call(tmp_path, hap1_base):
+def test_len_falls_back_to_histogram_without_table(tmp_path, hap1_base, hap1_counts):
     hist_only = clone_db(hap1_base, tmp_path / "len_hist_only", drop=(".ktab",))
+    assert len(FastK(hist_only)) == len(hap1_counts) == 74189
+
+
+def test_len_raises_without_table_or_histogram(tmp_path, hap1_base):
+    bare = clone_db(hap1_base, tmp_path / "len_bare", drop=(".ktab", ".hist"))
     with pytest.raises(FileNotFoundError):
-        len(FastK(hist_only))
+        len(FastK(bare))
+
+
+def test_keys_check_table_on_call(tmp_path, hap1_base):
+    hist_only = clone_db(hap1_base, tmp_path / "keys_hist_only", drop=(".ktab",))
     with pytest.raises(FileNotFoundError):
         FastK(hist_only).keys()
 

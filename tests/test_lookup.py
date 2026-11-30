@@ -77,33 +77,19 @@ def test_wrong_length_raises_value_error(synth, bad):
 
 def test_non_acgt_raises_value_error(synth):
     with pytest.raises(ValueError):
-        synth.db["a" * (SYNTH_K - 1) + "n"]
+        synth.db.get("a" * (SYNTH_K - 1) + "n")
     with pytest.raises(ValueError):
-        synth.db["a" * (SYNTH_K - 1) + "\u0130"]
+        synth.db.get("a" * (SYNTH_K - 1) + "\u0130")
 
 
 @pytest.mark.parametrize("bad", [1, None, b"a" * SYNTH_K])
 def test_non_str_raises_type_error(synth, bad):
     with pytest.raises(TypeError):
-        synth.db[bad]
-
-
-def test_cut_off_treats_low_counts_as_absent(hap1_db, hap1_counts):
-    kmer, count = next((k, c) for k, c in hap1_counts.items() if c > 1)
-    assert hap1_db.get(kmer, cut_off=count) == count
-    assert hap1_db.get(kmer, cut_off=count + 1) is None
-    assert hap1_db.get(kmer, -1, cut_off=count + 1) == -1
-
-
-@pytest.mark.parametrize("cut_off", [0, -1])
-def test_cut_off_below_one_raises(synth, cut_off):
-    kmer = next(iter(dict(synth.db.items())))
-    with pytest.raises(ValueError):
-        synth.db.get(kmer, cut_off=cut_off)
+        synth.db.get(bad)
 
 
 def test_lookup_does_not_disturb_iteration(hap1_db, hap1_counts):
-    it = hap1_db.items()
+    it = iter(hap1_db.items())
     head = [next(it) for _ in range(100)]
     for kmer, count in head:
         assert hap1_db[kmer] == count
@@ -120,11 +106,23 @@ def test_contains_matches_membership(synth):
     assert absent_kmer(counts, SYNTH_K) not in synth.db
 
 
-def test_contains_rejects_invalid_input(synth):
-    with pytest.raises(ValueError):
-        "ACGT" in synth.db
-    with pytest.raises(TypeError):
-        0 in synth.db
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "acgt",
+        "a" * (SYNTH_K + 1),
+        "",
+        "a" * (SYNTH_K - 1) + "n",
+        "a" * (SYNTH_K - 1) + "\u0130",
+        1,
+        None,
+        b"a" * SYNTH_K,
+    ],
+)
+def test_contains_is_false_and_getitem_raises_for_invalid_input(synth, bad):
+    assert bad not in synth.db
+    with pytest.raises(KeyError):
+        synth.db[bad]
 
 
 def test_missing_table_raises_on_lookup(tmp_path, hap1_base):

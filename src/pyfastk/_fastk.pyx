@@ -6,7 +6,7 @@ import os
 import struct
 import subprocess
 import warnings
-from collections.abc import KeysView, ValuesView
+from collections.abc import ItemsView, KeysView, ValuesView
 
 from cpython.bytes cimport PyBytes_FromStringAndSize
 from libc.stdlib cimport calloc, free, malloc, realloc
@@ -169,6 +169,13 @@ def _encode_kmer(kmer, k):
     return encoded.encode("ascii")
 
 
+def _encode_or_none(kmer, k):
+    try:
+        return _encode_kmer(kmer, k)
+    except (TypeError, ValueError):
+        return None
+
+
 cdef Kmer_Stream *_open_table(path) except NULL:
     cdef Kmer_Stream *S = Open_Kmer_Stream(os.fsencode(path))
     if S == NULL:
@@ -228,6 +235,17 @@ class _Values(ValuesView):
 
     def __contains__(self, value):
         return any(count is value or count == value for _, count in self._mapping.items())
+
+
+class _Items(ItemsView):
+    """Streaming view of the (kmer, count) pairs in a k-mer table.
+
+    Each iteration reads the table from the start, via a fresh stream, so
+    iterators from the same view do not share state.
+    """
+
+    def __iter__(self):
+        return self._mapping._items()
 
 
 class FastK:
@@ -459,30 +477,43 @@ class FastK:
         return result
 
     def items(self):
-        """Iterate over the (kmer, count) pairs in the table.
+        """Return a streaming view of the (kmer, count) pairs in the table, as dict.items() does.
 
-        Yields ``(kmer, count)`` tuples in sorted k-mer order, where ``kmer``
-        is a lowercase ``str`` of length k and ``count`` is an ``int``.
+        Iterating yields ``(kmer, count)`` tuples in sorted k-mer order, where
+        ``kmer`` is a lowercase ``str`` of length k and ``count`` is an ``int``.
         Files are checked when this method is called; the table itself is
-        read lazily as the iterator is consumed.
+        read lazily as the view is iterated.
         """
         self._require_ktab()
-        return self._items()
+        return _Items(self)
 
     def __iter__(self):
         """Iterate over the k-mers in the table, in sorted order."""
         pairs = self.items()
         return (kmer for kmer, _ in pairs)
 
-    def __contains__(self, kmer):
-        """Return True if ``kmer`` is in the k-mer table.
+    def _stored_count(self, kmer):
+        lookup = self._kmer_lookup()
+        encoded = _encode_or_none(kmer, lookup.k)
+        return 0 if encoded is None else lookup.count(encoded)
 
-        Accepts the same input as ``get`` and raises the same errors for invalid input.
+    def __contains__(self, kmer):
+        """Return True if ``kmer`` is in the k-mer table, in either orientation.
+
+        Returns False for input that is not a valid k-mer, rather than raising.
         """
-        return self.get(kmer) is not None
+        return self._stored_count(kmer) > 0
 
     def __len__(self):
-        """Return the number of distinct k-mers in the k-mer table."""
+        """Return the number of distinct k-mers.
+
+        Uses the k-mer table if present, otherwise the histogram, whose total
+        is the same number for default histogram() arguments.
+        """
+        try:
+            self._check_parts(".ktab", ("ktab",))
+        except FileNotFoundError:
+            return sum(self.histogram().values())
         return self._kmer_lookup().nels
 
     def __bool__(self):
@@ -561,28 +592,25 @@ class FastK:
             free(buf)
             Free_Profiles(P)
 
-    def get(self, kmer, default=None, *, cut_off=1):
+    def get(self, kmer, default=None):
         """Return the count of ``kmer`` in the k-mer table, or ``default`` if absent.
 
         ``kmer`` is a str of length k made of A, C, G and T in either case. It
         may be given in either orientation, since the table stores canonical
-        k-mers. A k-mer whose count is below ``cut_off`` is treated as absent,
-        as Tabex -t does. ``cut_off`` must be at least 1.
+        k-mers.
         Raises FileNotFoundError if the k-mer table is missing, and ValueError
         or TypeError if ``kmer`` is invalid.
         """
-        if cut_off < 1:
-            raise ValueError(f"cut_off must be at least 1, got {cut_off}")
         lookup = self._kmer_lookup()
         count = lookup.count(_encode_kmer(kmer, lookup.k))
-        if count < cut_off:
+        if count == 0:
             return default
         return count
 
     def __getitem__(self, kmer):
-        """Return the count of ``kmer``, raising KeyError if it is absent."""
-        count = self.get(kmer)
-        if count is None:
+        """Return the count of ``kmer``, raising KeyError if it is absent or not a valid k-mer."""
+        count = self._stored_count(kmer)
+        if count == 0:
             raise KeyError(kmer)
         return count
 
