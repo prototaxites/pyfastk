@@ -3,8 +3,8 @@ import subprocess
 from pathlib import Path
 
 from Cython.Build import cythonize
-from setuptools import Extension, setup
-from setuptools.command.build_py import build_py
+from setuptools import Command, Extension, setup
+from setuptools.command.build import build
 
 FASTK_BINARIES = ("FastK", "Fastrm", "Logex")
 
@@ -19,8 +19,17 @@ extensions = [
 ]
 
 
-class BuildPy(build_py):
-    """Build the FASTK binaries and bundle them into the package."""
+class BuildFastK(Command):
+    """Build the FASTK binaries and copy them into src/pyfastk/bin."""
+
+    description = "build the bundled FASTK binaries"
+    user_options = []
+
+    def initialize_options(self):
+        pass
+
+    def finalize_options(self):
+        pass
 
     def run(self):
         work = Path("build") / "fastk"
@@ -34,10 +43,15 @@ class BuildPy(build_py):
         bin_dir.mkdir(parents=True)
         for name in FASTK_BINARIES:
             shutil.copy2(work / name, bin_dir / name)
-        super().run()
+
+
+class Build(build):
+    # Runs before build_py, which copies bin/ into the package as package data.
+    # Commands run from build_py are silently skipped on editable installs when they fail.
+    sub_commands = [("build_fastk", None), *build.sub_commands]
 
 
 setup(
     ext_modules=cythonize(extensions, compiler_directives={"language_level": 3}),
-    cmdclass={"build_py": BuildPy},
+    cmdclass={"build": Build, "build_fastk": BuildFastK},
 )
