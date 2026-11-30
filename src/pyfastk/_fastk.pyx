@@ -2,14 +2,15 @@
 """Python access to FASTK histogram, k-mer table and profile files."""
 
 import gzip
-import itertools
 import os
 import struct
 import subprocess
 import warnings
+from collections.abc import KeysView, ValuesView
 
 from cpython.bytes cimport PyBytes_FromStringAndSize
-from libc.stdlib cimport free, malloc, realloc
+from libc.stdlib cimport calloc, free, malloc, realloc
+from libc.string cimport memcpy
 
 cdef extern from "gene_core.h":
     ctypedef signed long long int64
@@ -45,6 +46,7 @@ cdef extern from "libfastk.h":
     void Next_Kmer_Entry(Kmer_Stream *S)
     char *Current_Kmer(Kmer_Stream *S, char *seq)
     int Current_Count(Kmer_Stream *S)
+    int GoTo_Kmer_String(Kmer_Stream *S, char *seq)
 
     Profile_Index *Open_Profiles(char *name)
     void Free_Profiles(Profile_Index *P)
@@ -67,30 +69,62 @@ def _read_stub_header(stub_path):
     return kmer, nparts
 
 
-def _read_kmer(path):
-    with open(path, "rb") as f:
-        data = f.read(4)
-    if len(data) < 4:
-        raise ValueError(f"truncated FASTK file: {path}")
-    return struct.unpack("=i", data)[0]
-
-
-def _find_fastk():
-    binary = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bin", "FastK")
+def _find_bundled(name):
+    binary = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bin", name)
     if not os.access(binary, os.X_OK):
-        raise FileNotFoundError(f"bundled FastK binary not found: {binary}")
+        raise FileNotFoundError(f"bundled {name} binary not found: {binary}")
     return binary
 
 
-def _fasta_first_read_at_least(lines, k):
-    next(lines, None)
-    length = 0
-    for line in lines:
-        if line.startswith(b">"):
-            return False
-        length += len(line.strip())
-        if length >= k:
-            return True
+_READ_CHUNK = 1 << 16
+_WHITESPACE = b" \t\r\n"
+
+
+def _pieces(f):
+    """Yield the file in pieces of at most _READ_CHUNK bytes.
+
+    Each piece is paired with whether it starts a line, so a long line is
+    never held in memory whole.
+    """
+    line_start = True
+    while True:
+        piece = f.readline(_READ_CHUNK)
+        if not piece:
+            return
+        yield piece, line_start
+        line_start = piece.endswith(b"\n")
+
+
+def _fasta_first_read_at_least(f, k):
+    headers = 0
+    in_header = False
+    bases = 0
+    for piece, line_start in _pieces(f):
+        if line_start:
+            in_header = piece.startswith(b">")
+            if in_header:
+                headers += 1
+                if headers > 1:
+                    return False
+        if not in_header:
+            bases += len(piece.translate(None, _WHITESPACE))
+            if bases >= k:
+                return True
+    return False
+
+
+def _fastq_first_read_at_least(f, k):
+    lines = 0
+    bases = 0
+    for piece, line_start in _pieces(f):
+        if line_start:
+            lines += 1
+            if lines > 2:
+                return False
+        if lines == 2:
+            bases += len(piece.translate(None, _WHITESPACE))
+            if bases >= k:
+                return True
     return False
 
 
@@ -112,13 +146,88 @@ def _check_source(path, k):
         marker = f.read(1)
         f.seek(0)
         if marker == b"@":
-            usable = len(next(itertools.islice(f, 1, 2), b"").strip()) >= k
+            usable = _fastq_first_read_at_least(f, k)
         elif marker in (b">", b""):
-            usable = _fasta_first_read_at_least(iter(f), k)
+            usable = _fasta_first_read_at_least(f, k)
         else:
             return
     if not usable:
         raise ValueError(f"source has no first read of length >= k={k}: {path}")
+
+
+_KMER_BASES = frozenset("acgt")
+
+
+def _encode_kmer(kmer, k):
+    if not isinstance(kmer, str):
+        raise TypeError(f"k-mer must be a str, not {type(kmer).__name__}")
+    if len(kmer) != k:
+        raise ValueError(f"k-mer {kmer!r} has length {len(kmer)}, but k={k}")
+    encoded = kmer.lower()
+    if not _KMER_BASES.issuperset(encoded):
+        raise ValueError(f"k-mer {kmer!r} must contain only A, C, G and T")
+    return encoded.encode("ascii")
+
+
+cdef Kmer_Stream *_open_table(path) except NULL:
+    cdef Kmer_Stream *S = Open_Kmer_Stream(os.fsencode(path))
+    if S == NULL:
+        raise OSError(f"could not open k-mer table {path}.ktab")
+    return S
+
+
+cdef char *_alloc_seq(int k) except NULL:
+    # GoTo_Kmer_String reads the byte after the k-mer, so allocate k+3 bytes.
+    cdef char *seq = <char *>calloc(k + 3, 1)
+    if seq == NULL:
+        raise MemoryError()
+    return seq
+
+
+cdef class _KmerLookup:
+    """A k-mer table stream that is repositioned on each lookup.
+
+    Opening a stream reads the table's whole prefix index, so FastK keeps one
+    of these per table rather than reopening the table for every lookup.
+    """
+    cdef Kmer_Stream *S
+    cdef char *seq
+    cdef readonly int k
+    cdef readonly int64 nels
+
+    def __cinit__(self, path):
+        self.S = _open_table(path)
+        self.k = self.S.kmer
+        self.nels = self.S.nels
+        self.seq = _alloc_seq(self.k)
+
+    def __dealloc__(self):
+        if self.S != NULL:
+            Free_Kmer_Stream(self.S)
+        free(self.seq)
+
+    def count(self, bytes kmer):
+        """Return the stored count of ``kmer`` in either orientation, or 0 if absent."""
+        if len(kmer) != self.k:
+            raise ValueError(f"k-mer length {len(kmer)} != k={self.k}")
+        memcpy(self.seq, <char *>kmer, self.k)
+        if GoTo_Kmer_String(self.S, self.seq):
+            return Current_Count(self.S)
+        return 0
+
+
+class _Values(ValuesView):
+    """Streaming view of the counts in a k-mer table.
+
+    Iterating reads the table once, via items(), instead of looking up each
+    key separately as the stock ValuesView does.
+    """
+
+    def __iter__(self):
+        return (count for _, count in self._mapping.items())
+
+    def __contains__(self, value):
+        return any(count is value or count == value for _, count in self._mapping.items())
 
 
 class FastK:
@@ -137,17 +246,19 @@ class FastK:
             path = base
         self._path = path
         self._dir, self._root = os.path.split(path)
+        self._lookup = None
+        self._lookup_stamp = None
 
     @property
     def kmer_size(self):
         """The k-mer length k, read from the first of the .hist, .ktab or .prof files present."""
         for suffix in _SUFFIXES:
             if os.path.exists(self._path + suffix):
-                return _read_kmer(self._path + suffix)
+                return _read_stub_header(self._path + suffix)[0]
         raise FileNotFoundError(f"no FASTK file found for {self._path} (.hist, .ktab or .prof)")
 
     @classmethod
-    def build(cls, sources, out, *, k=40, table=False, profile=False,
+    def build(cls, sources, out, *, k=40, table=False, profile=False, ktab=None,
               threads=4, memory=12, tmpdir=None, compress=False):
         """Run FastK on ``sources`` to build a k-mer database and return it.
 
@@ -159,21 +270,28 @@ class FastK:
         overwritten.
 
         k -- k-mer length (-k).
-        table -- also write the k-mer table, needed by iter_kmers (-t).
-        profile -- also write the read profiles, needed by iter_profile (-p).
+        table -- also write the k-mer table, needed by items(), get() and iteration (-t).
+        profile -- also write the read profiles, needed by profiles() (-p).
+        ktab -- a FastK instance whose existing k-mer table is used to count the
+            reads for the profiles (-p:). The table is not rebuilt, so it cannot
+            be combined with table, profile is implied, and its k must equal k.
+            Reads are counted as the table was built, so use the same compress
+            setting. K-mers missing from the table count as zero.
         threads -- number of threads (-T).
         memory -- GB of memory for the sorts (-M).
         tmpdir -- directory for temporary files (-P). Defaults to $TMPDIR.
         compress -- homopolymer-compress the input (-c).
 
         The bundled FastK binary is always used; FASTK binaries on PATH are
-        ignored. The bundled directory is also put first on PATH for the FastK
-        process only, so its error cleanup (Fastrm) uses the bundled copy.
-        Raises FileNotFoundError if the bundled binary or a source is missing,
-        ValueError if a source is empty or, for FASTA/FASTQ, its first read is
-        shorter than k bases (FastK would never finish on a file with no usable
-        read, so it is not run),
-        and RuntimeError if FastK fails.
+        ignored.
+
+        Raises FileNotFoundError if the bundled binary, a source, or the k-mer
+        table of ktab is missing, ValueError if a source is empty or, for
+        FASTA/FASTQ, its first read is shorter than k bases (FastK would never
+        finish on a file with no usable read, so it is not run), if ktab's
+        k differs from k, if table is combined with ktab, or if out has the
+        same basename as ktab, TypeError if ktab is not a FastK instance, and
+        RuntimeError if FastK fails.
         """
         if isinstance(sources, (str, bytes, os.PathLike)):
             sources = [sources]
@@ -185,13 +303,26 @@ class FastK:
                 raise FileNotFoundError(f"source file not found: {source}")
         for source in sources:
             _check_source(source, k)
-        fastk = _find_fastk()
         db = cls(out)
+        if ktab is not None:
+            if not isinstance(ktab, FastK):
+                raise TypeError(f"ktab must be a FastK instance, not {type(ktab).__name__}")
+            if table:
+                raise ValueError("ktab reuses an existing k-mer table, so table cannot be set")
+            if os.path.realpath(db._path) == os.path.realpath(ktab._path):
+                raise ValueError(f"out must differ from ktab, which would overwrite it: {ktab._path}")
+            ktab._require_ktab()
+            table_k = _read_stub_header(ktab._path + ".ktab")[0]
+            if table_k != k:
+                raise ValueError(f"ktab k-mer size ({table_k}) != k ({k})")
+        fastk = _find_bundled("FastK")
 
         args = [fastk, f"-k{k}", f"-T{threads}", f"-M{memory}", f"-N{db._path}"]
         if table:
             args.append("-t")
-        if profile:
+        if ktab is not None:
+            args.append(f"-p:{ktab._path}")
+        elif profile:
             args.append("-p")
         if compress:
             args.append("-c")
@@ -206,6 +337,39 @@ class FastK:
             raise RuntimeError(
                 f"FastK failed with exit status {result.returncode}:\n{result.stderr.strip()}")
         return db
+
+    def delete(self, *, hist=True, ktab=True, profile=True):
+        """Remove this dataset's FASTK files from disk.
+
+        hist -- remove the .hist file.
+        ktab -- remove the .ktab file and its .ktab.N parts.
+        profile -- remove the .prof file and its .pidx.N and .prof.N parts.
+
+        Files that do not exist are skipped, so calling this again is harmless.
+        Only files named after this basename are removed.
+        """
+        paths = []
+        if hist:
+            paths.append(self._path + ".hist")
+        if ktab:
+            paths.append(self._path + ".ktab")
+        if profile:
+            paths.append(self._path + ".prof")
+        kinds = (["ktab"] if ktab else []) + (["pidx", "prof"] if profile else [])
+        directory = self._dir or os.curdir
+        if kinds and os.path.isdir(directory):
+            for name in os.listdir(directory):
+                for kind in kinds:
+                    prefix = f".{self._root}.{kind}."
+                    if name.startswith(prefix) and name[len(prefix):].isdecimal():
+                        paths.append(os.path.join(directory, name))
+        self._lookup = None
+        self._lookup_stamp = None
+        for path in paths:
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
 
     def _require(self, paths):
         missing = [p for p in paths if not os.path.exists(p)]
@@ -223,6 +387,9 @@ class FastK:
                        for kind in kinds
                        for part in range(1, nparts + 1)])
 
+    def _require_ktab(self):
+        self._check_parts(".ktab", ("ktab",))
+
     def get_histogram(self, low=None, high=None, instances=False, genescope=False):
         """Return the k-mer histogram as a dict mapping coverage to count.
 
@@ -233,8 +400,8 @@ class FastK:
             -h[low:]high. Defaults to the full range stored in the histogram.
             The range must lie within the stored range.
         instances -- count k-mers instances instead of unique kmers.
-        genescope -- mirror Histex -G for GeneScope.FK: unique counts over a
-            range forced to a superset of [1, 1000]. The entry at the high end
+        genescope -- mirror Histex -G for GeneScope.FK: unique counts over
+            [1, 1000], or up to the stored high if that is lower. The entry at the high end
             is replaced by the instance total above it divided by the high
             bound, as Histex does. Cannot be combined with instances.
 
@@ -254,9 +421,7 @@ class FastK:
             elif low > 1:
                 warnings.warn(f"genescope forces low to 1 (got {low})")
                 low = 1
-            if high is None:
-                high = 1000
-            elif high < 1000:
+            if high is not None and high < 1000:
                 warnings.warn(f"genescope forces high to at least 1000 (got {high})")
                 high = 1000
 
@@ -273,6 +438,8 @@ class FastK:
                 lo = low
             if high is not None:
                 hi = high
+            elif genescope:
+                hi = min(1000, H.high)
             if lo < H.low or hi > H.high or lo > hi:
                 raise ValueError(
                     f"range [{lo}, {hi}] must lie within the stored histogram "
@@ -287,32 +454,53 @@ class FastK:
             Free_Histogram(H)
         return result
 
-    def iter_kmers(self):
-        """Iterate over the k-mers in the table.
+    def items(self):
+        """Iterate over the (kmer, count) pairs in the table.
 
         Yields ``(kmer, count)`` tuples in sorted k-mer order, where ``kmer``
         is a lowercase ``str`` of length k and ``count`` is an ``int``.
         Files are checked when this method is called; the table itself is
         read lazily as the iterator is consumed.
         """
-        self._check_parts(".ktab", ("ktab",))
-        return self._iter_kmers()
+        self._require_ktab()
+        return self._items()
 
-    def _iter_kmers(self):
-        cdef Kmer_Stream *S
-        cdef char *seq
-        cdef int k
+    def __iter__(self):
+        """Iterate over the k-mers in the table, in sorted order."""
+        pairs = self.items()
+        return (kmer for kmer, _ in pairs)
 
-        name = os.fsencode(self._path)
-        S = Open_Kmer_Stream(name)
-        if S == NULL:
-            raise OSError(f"could not open k-mer table {self._path}.ktab")
-        k = S.kmer
-        seq = <char *>malloc(k + 3)
-        if seq == NULL:
-            Free_Kmer_Stream(S)
-            raise MemoryError()
+    def __contains__(self, kmer):
+        """Return True if ``kmer`` is in the k-mer table.
+
+        Accepts the same input as ``get`` and raises the same errors for invalid input.
+        """
+        return self.get(kmer) is not None
+
+    def __len__(self):
+        """Return the number of distinct k-mers in the k-mer table."""
+        return self._kmer_lookup().nels
+
+    def __bool__(self):
+        """Always True, so that testing an object does not read the k-mer table."""
+        return True
+
+    def keys(self):
+        """Return a view of the k-mers in the table, as dict.keys() does."""
+        self._require_ktab()
+        return KeysView(self)
+
+    def values(self):
+        """Return a streaming view of the counts in the table, as dict.values() does."""
+        self._require_ktab()
+        return _Values(self)
+
+    def _items(self):
+        cdef Kmer_Stream *S = _open_table(self._path)
+        cdef int k = S.kmer
+        cdef char *seq = NULL
         try:
+            seq = _alloc_seq(k)
             First_Kmer_Entry(S)
             while S.csuf != NULL:
                 Current_Kmer(S, seq)
@@ -322,7 +510,7 @@ class FastK:
             free(seq)
             Free_Kmer_Stream(S)
 
-    def iter_profile(self):
+    def profiles(self):
         """Iterate over the read profiles.
 
         Yields ``(read_number, counts)`` tuples, where ``read_number`` is a
@@ -368,3 +556,38 @@ class FastK:
         finally:
             free(buf)
             Free_Profiles(P)
+
+    def get(self, kmer, default=None, *, cut_off=1):
+        """Return the count of ``kmer`` in the k-mer table, or ``default`` if absent.
+
+        ``kmer`` is a str of length k made of A, C, G and T in either case. It
+        may be given in either orientation, since the table stores canonical
+        k-mers. A k-mer whose count is below ``cut_off`` is treated as absent,
+        as Tabex -t does. ``cut_off`` must be at least 1.
+        Raises FileNotFoundError if the k-mer table is missing, and ValueError
+        or TypeError if ``kmer`` is invalid.
+        """
+        if cut_off < 1:
+            raise ValueError(f"cut_off must be at least 1, got {cut_off}")
+        lookup = self._kmer_lookup()
+        count = lookup.count(_encode_kmer(kmer, lookup.k))
+        if count < cut_off:
+            return default
+        return count
+
+    def __getitem__(self, kmer):
+        """Return the count of ``kmer``, raising KeyError if it is absent."""
+        count = self.get(kmer)
+        if count is None:
+            raise KeyError(kmer)
+        return count
+
+    def _kmer_lookup(self):
+        self._require_ktab()
+        stub = os.stat(self._path + ".ktab")
+        # A rebuild under the same basename replaces the stub, so reopen the table when it changes.
+        stamp = (stub.st_ino, stub.st_size, stub.st_mtime_ns)
+        if self._lookup is None or self._lookup_stamp != stamp:
+            self._lookup = _KmerLookup(self._path)
+            self._lookup_stamp = stamp
+        return self._lookup

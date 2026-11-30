@@ -9,13 +9,16 @@ from helpers import (
     HAP1,
     HAP1_K,
     SYNTH_K,
+    canonical,
     canonical_counts,
     expected_profile,
     histogram_of,
     homopolymer_compress,
+    kmers_of,
     make_script,
     random_seq,
     write_fasta,
+    write_fastq,
 )
 
 from pyfastk import FastK, _fastk
@@ -30,7 +33,7 @@ def _with_path_first(monkeypatch, directory):
 
 
 def test_bundled_binaries_are_present():
-    for name in ("FastK", "Fastrm"):
+    for name in ("FastK", "Fastrm", "Logex"):
         assert _bundled(name).is_file()
         assert os.access(_bundled(name), os.X_OK)
 
@@ -50,16 +53,16 @@ def test_default_k_is_40(tmp_path, hap1_seq):
 
 def test_table_flag_writes_only_table(tmp_path, hap1_counts):
     db = FastK.build(HAP1, tmp_path / "table", k=HAP1_K, table=True)
-    assert dict(db.iter_kmers()) == hap1_counts
+    assert dict(db.items()) == hap1_counts
     with pytest.raises(FileNotFoundError):
-        db.iter_profile()
+        db.profiles()
 
 
 def test_profile_flag_writes_only_profile(tmp_path):
     db = FastK.build(HAP1, tmp_path / "prof", k=HAP1_K, profile=True)
-    assert len(list(db.iter_profile())) == 1
+    assert len(list(db.profiles())) == 1
     with pytest.raises(FileNotFoundError):
-        db.iter_kmers()
+        db.items()
 
 
 def test_output_suffix_is_stripped(tmp_path, hap1_counts):
@@ -67,14 +70,14 @@ def test_output_suffix_is_stripped(tmp_path, hap1_counts):
     names = sorted(p.name for p in tmp_path.iterdir())
     assert "x.hist" in names
     assert not any("ktab.hist" in name for name in names)
-    assert dict(FastK(tmp_path / "x.hist").iter_kmers()) == hap1_counts
+    assert dict(FastK(tmp_path / "x.hist").items()) == hap1_counts
 
 
 @pytest.mark.parametrize("k", [5, 11, 21, 31, 40, 60])
 def test_k_values(tmp_path, hap1_seq, k):
     db = FastK.build(HAP1, tmp_path / f"k{k}", k=k, table=True)
     assert db.kmer_size == k
-    assert dict(db.iter_kmers()) == canonical_counts([hap1_seq], k)
+    assert dict(db.items()) == canonical_counts([hap1_seq], k)
 
 
 @pytest.mark.parametrize("k", [0, 1])
@@ -97,7 +100,7 @@ SOURCE_FORMS = {
 @pytest.mark.parametrize("form", SOURCE_FORMS.values(), ids=list(SOURCE_FORMS))
 def test_source_forms(tmp_path, form, hap1_counts):
     db = FastK.build(form(HAP1), tmp_path / "src", k=HAP1_K, table=True)
-    assert dict(db.iter_kmers()) == hap1_counts
+    assert dict(db.items()) == hap1_counts
     assert db.get_histogram() == histogram_of(hap1_counts)
 
 
@@ -111,8 +114,8 @@ def test_multiple_sources_are_combined(tmp_path):
 
     all_seqs = seqs_a + seqs_b
     counts = canonical_counts(all_seqs, SYNTH_K)
-    assert dict(db.iter_kmers()) == counts
-    profiles = list(db.iter_profile())
+    assert dict(db.items()) == counts
+    profiles = list(db.profiles())
     assert [read_id for read_id, _ in profiles] == [0, 1, 2, 3]
     for (_, values), seq in zip(profiles, all_seqs):
         assert values == expected_profile(seq, counts, SYNTH_K)
@@ -124,8 +127,8 @@ def test_gzip_matches_plain(tmp_path, synth):
     kwargs = dict(k=SYNTH_K, table=True, profile=True)
     from_plain = FastK.build(plain, tmp_path / "plain", **kwargs)
     from_gz = FastK.build(gzipped, tmp_path / "gz", **kwargs)
-    assert list(from_gz.iter_kmers()) == list(from_plain.iter_kmers())
-    assert list(from_gz.iter_profile()) == list(from_plain.iter_profile())
+    assert list(from_gz.items()) == list(from_plain.items())
+    assert list(from_gz.profiles()) == list(from_plain.profiles())
 
 
 def test_empty_source_list_raises(tmp_path):
@@ -162,7 +165,7 @@ def test_homopolymer_compression(tmp_path):
     fasta = write_fasta(tmp_path / "hp.fa", seqs)
     db = FastK.build(fasta, tmp_path / "hp", k=SYNTH_K, table=True, compress=True)
 
-    counts = dict(db.iter_kmers())
+    counts = dict(db.items())
     assert counts == canonical_counts([homopolymer_compress(s) for s in seqs], SYNTH_K)
     assert len(counts) < len(canonical_counts(seqs, SYNTH_K))
     assert all(a != b for kmer in counts for a, b in zip(kmer, kmer[1:]))
@@ -178,7 +181,7 @@ def test_threads_and_memory(tmp_path, synth, threads, memory):
         threads=threads,
         memory=memory,
     )
-    assert dict(db.iter_kmers()) == canonical_counts(synth.seqs, SYNTH_K)
+    assert dict(db.items()) == canonical_counts(synth.seqs, SYNTH_K)
 
 
 def test_tmpdir_is_accepted(tmp_path, synth):
@@ -187,13 +190,13 @@ def test_tmpdir_is_accepted(tmp_path, synth):
     db = FastK.build(
         synth.fasta, tmp_path / "tmpd", k=SYNTH_K, table=True, tmpdir=scratch
     )
-    assert dict(db.iter_kmers()) == canonical_counts(synth.seqs, SYNTH_K)
+    assert dict(db.items()) == canonical_counts(synth.seqs, SYNTH_K)
 
 
 def test_rebuild_overwrites_existing_output(tmp_path, hap1_counts):
     FastK.build(HAP1, tmp_path / "again", k=HAP1_K, table=True)
     db = FastK.build(HAP1, tmp_path / "again", k=HAP1_K, table=True)
-    assert dict(db.iter_kmers()) == hap1_counts
+    assert dict(db.items()) == hap1_counts
 
 
 def test_two_databases_share_a_directory(tmp_path, hap1_counts, synth):
@@ -201,8 +204,8 @@ def test_two_databases_share_a_directory(tmp_path, hap1_counts, synth):
     b = FastK.build(synth.fasta, tmp_path / "b", k=SYNTH_K, table=True)
     assert a.kmer_size == HAP1_K
     assert b.kmer_size == SYNTH_K
-    assert dict(a.iter_kmers()) == hap1_counts
-    assert dict(b.iter_kmers()) == canonical_counts(synth.seqs, SYNTH_K)
+    assert dict(a.items()) == hap1_counts
+    assert dict(b.items()) == canonical_counts(synth.seqs, SYNTH_K)
 
 
 def test_fastk_on_path_is_ignored(tmp_path, monkeypatch, hap1_counts):
@@ -210,7 +213,7 @@ def test_fastk_on_path_is_ignored(tmp_path, monkeypatch, hap1_counts):
     make_script(fake / "FastK", "echo 'fake FastK' >&2\nexit 99")
     _with_path_first(monkeypatch, fake)
     db = FastK.build(HAP1, tmp_path / "out", k=HAP1_K, table=True)
-    assert dict(db.iter_kmers()) == hap1_counts
+    assert dict(db.items()) == hap1_counts
 
 
 def test_bundled_fastrm_is_used_for_cleanup(tmp_path, monkeypatch):
@@ -241,28 +244,21 @@ def test_missing_bundled_binary_raises(tmp_path, monkeypatch):
         FastK.build(HAP1, tmp_path / "out", k=HAP1_K)
 
 
-@pytest.fixture
-def fastk_must_not_run(monkeypatch):
-    """Turn a guard regression into a failure rather than a hung FastK run."""
-
+def _forbid_fastk(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("FastK was run on input that should be rejected")
 
     monkeypatch.setattr(_fastk.subprocess, "run", forbidden)
 
 
+@pytest.fixture
+def fastk_must_not_run(monkeypatch):
+    """Turn a guard regression into a failure rather than a hung FastK run."""
+    _forbid_fastk(monkeypatch)
+
+
 def _names(directory):
     return sorted(p.name for p in directory.iterdir())
-
-
-def _write_fastq(path, seqs, gz=False):
-    text = "".join(f"@read{i}\n{s}\n+\n{'I' * len(s)}\n" for i, s in enumerate(seqs))
-    if gz:
-        with gzip.open(path, "wt") as f:
-            f.write(text)
-    else:
-        path.write_text(text)
-    return path
 
 
 def _short_seqs():
@@ -299,8 +295,8 @@ def test_header_only_fasta_raises(tmp_path, fastk_must_not_run):
 SHORT_WRITERS = {
     "fa": lambda path, seqs: write_fasta(path, seqs),
     "fa.gz": lambda path, seqs: write_fasta(path, seqs, gz=True),
-    "fq": lambda path, seqs: _write_fastq(path, seqs),
-    "fq.gz": lambda path, seqs: _write_fastq(path, seqs, gz=True),
+    "fq": lambda path, seqs: write_fastq(path, seqs),
+    "fq.gz": lambda path, seqs: write_fastq(path, seqs, gz=True),
 }
 
 
@@ -347,7 +343,20 @@ def test_long_first_read_then_short_reads_builds(tmp_path, ext, write):
     long_seq = random_seq(rng, 300)
     source = write(tmp_path / f"first_long.{ext}", [long_seq, random_seq(rng, 5)])
     db = FastK.build(source, tmp_path / "out", k=HAP1_K, table=True)
-    assert dict(db.iter_kmers()) == canonical_counts([long_seq], HAP1_K)
+    assert dict(db.items()) == canonical_counts([long_seq], HAP1_K)
+
+
+@pytest.mark.parametrize("chunk", [1, 2, 3, 7])
+@pytest.mark.parametrize("ext, write", SHORT_WRITERS.items(), ids=list(SHORT_WRITERS))
+def test_guard_reads_across_chunk_boundaries(tmp_path, monkeypatch, ext, write, chunk):
+    monkeypatch.setattr(_fastk, "_READ_CHUNK", chunk)
+    rng = random.Random(16)
+    seq = random_seq(rng, 10)
+    exact = write(tmp_path / f"exact.{ext}", [seq, random_seq(rng, 3)])
+    _fastk._check_source(str(exact), 10)
+    short = write(tmp_path / f"short.{ext}", [seq[:9], random_seq(rng, 300)])
+    with pytest.raises(ValueError, match="no first read of length >= k"):
+        _fastk._check_source(str(short), 10)
 
 
 def test_multiline_read_counts_towards_k(tmp_path):
@@ -355,15 +364,15 @@ def test_multiline_read_counts_towards_k(tmp_path):
     source = tmp_path / "lines.fa"
     source.write_text(">read0\nacgtacgt\nacgtacgt\nacgtacgt\n")
     db = FastK.build(source, tmp_path / "out", k=20, table=True)
-    assert dict(db.iter_kmers()) == canonical_counts([seq], 20)
+    assert dict(db.items()) == canonical_counts([seq], 20)
 
 
 def test_long_fastq_builds(tmp_path):
     rng = random.Random(13)
     seq = random_seq(rng, 300)
-    source = _write_fastq(tmp_path / "reads.fq", [seq])
+    source = write_fastq(tmp_path / "reads.fq", [seq])
     db = FastK.build(source, tmp_path / "out", k=SYNTH_K, table=True)
-    assert dict(db.iter_kmers()) == canonical_counts([seq], SYNTH_K)
+    assert dict(db.items()) == canonical_counts([seq], SYNTH_K)
 
 
 def test_read_of_exactly_k_builds(tmp_path):
@@ -371,4 +380,80 @@ def test_read_of_exactly_k_builds(tmp_path):
     seq = random_seq(rng, HAP1_K)
     source = write_fasta(tmp_path / "exact.fa", [seq])
     db = FastK.build(source, tmp_path / "out", k=HAP1_K, table=True)
-    assert dict(db.iter_kmers()) == canonical_counts([seq], HAP1_K)
+    assert dict(db.items()) == canonical_counts([seq], HAP1_K)
+
+
+@pytest.mark.parametrize("profile", [False, True])
+def test_ktab_counts_reads_against_existing_table(tmp_path, synth, profile):
+    read = random_seq(random.Random(21), 200)
+    source = write_fasta(tmp_path / "read.fa", [read])
+    counts = canonical_counts(synth.seqs, SYNTH_K)
+
+    db = FastK.build(
+        source, tmp_path / "prof", k=SYNTH_K, profile=profile, ktab=synth.db
+    )
+
+    expected = [counts.get(canonical(kmer), 0) for kmer in kmers_of(read, SYNTH_K)]
+    assert list(db.profiles()) == [(0, expected)]
+
+
+def test_ktab_on_its_own_reads_matches_profile_flag(tmp_path, synth):
+    db = FastK.build(synth.fasta, tmp_path / "prof", k=SYNTH_K, ktab=synth.db)
+    assert list(db.profiles()) == list(synth.db.profiles())
+
+
+def test_ktab_writes_no_table(tmp_path, synth):
+    db = FastK.build(synth.fasta, tmp_path / "prof", k=SYNTH_K, ktab=synth.db)
+    with pytest.raises(FileNotFoundError):
+        db.items()
+    assert not any(".ktab" in name for name in _names(tmp_path))
+
+
+def test_ktab_with_table_raises(tmp_path, synth, fastk_must_not_run):
+    with pytest.raises(ValueError, match="table cannot be set"):
+        FastK.build(synth.fasta, tmp_path / "out", k=SYNTH_K, table=True, ktab=synth.db)
+
+
+def test_ktab_k_mismatch_raises(tmp_path, synth, monkeypatch):
+    _forbid_fastk(monkeypatch)
+    with pytest.raises(ValueError, match="k-mer size"):
+        FastK.build(synth.fasta, tmp_path / "out", k=HAP1_K, ktab=synth.db)
+
+
+def test_ktab_histogram_only_raises(tmp_path, synth, monkeypatch):
+    hist = FastK.build(synth.fasta, tmp_path / "hist", k=SYNTH_K)
+    _forbid_fastk(monkeypatch)
+    with pytest.raises(FileNotFoundError, match="missing FASTK file"):
+        FastK.build(synth.fasta, tmp_path / "out", k=SYNTH_K, ktab=hist)
+
+
+def test_ktab_missing_part_raises(tmp_path, synth, monkeypatch):
+    db = FastK.build(synth.fasta, tmp_path / "tab", k=SYNTH_K, table=True)
+    parts = sorted(p for p in tmp_path.iterdir() if p.name.startswith(".tab.ktab."))
+    assert parts
+    parts[0].unlink()
+
+    _forbid_fastk(monkeypatch)
+    with pytest.raises(FileNotFoundError, match="missing FASTK file"):
+        FastK.build(synth.fasta, tmp_path / "out", k=SYNTH_K, ktab=db)
+
+
+def test_ktab_must_be_fastk_instance(tmp_path, fastk_must_not_run):
+    with pytest.raises(TypeError, match="ktab must be a FastK instance"):
+        FastK.build(HAP1, tmp_path / "out", k=HAP1_K, ktab=str(HAP1))
+
+
+def test_require_ktab_reflects_table_files(tmp_path, synth):
+    with pytest.raises(FileNotFoundError):
+        FastK(tmp_path / "none")._require_ktab()
+    db = FastK.build(synth.fasta, tmp_path / "tab", k=SYNTH_K, table=True)
+    db._require_ktab()
+
+
+@pytest.mark.parametrize("out_name", ["tab", "tab.hist", "tab.ktab", "tab.prof"])
+def test_ktab_out_collision_raises(tmp_path, synth, monkeypatch, out_name):
+    tab = FastK.build(synth.fasta, tmp_path / "tab", k=SYNTH_K, table=True)
+    _forbid_fastk(monkeypatch)
+    with pytest.raises(ValueError, match="out must differ from ktab"):
+        FastK.build(synth.fasta, tmp_path / out_name, k=SYNTH_K, ktab=tab)
+    assert dict(tab.items()) == canonical_counts(synth.seqs, SYNTH_K)

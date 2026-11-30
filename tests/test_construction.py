@@ -26,7 +26,7 @@ def test_strips_trailing_suffix(hap1_base, hap1_db, suffix):
     db = FastK(str(hap1_base) + suffix)
     assert db.kmer_size == HAP1_K
     assert db.get_histogram() == hap1_db.get_histogram()
-    assert list(db.iter_kmers()) == list(hap1_db.iter_kmers())
+    assert list(db.items()) == list(hap1_db.items())
 
 
 @pytest.mark.parametrize("suffix", [".hist", ".ktab", ".prof"])
@@ -54,7 +54,14 @@ def test_truncated_profile_stub_raises(hap1_base, tmp_path):
     base = clone_db(hap1_base, tmp_path / "trunc")
     Path(str(base) + ".prof").write_bytes(b"\x01\x00")
     with pytest.raises(ValueError, match="truncated"):
-        FastK(base).iter_profile()
+        FastK(base).profiles()
+
+
+def test_truncated_table_stub_raises(hap1_base, tmp_path):
+    base = clone_db(hap1_base, tmp_path / "trunc")
+    Path(str(base) + ".ktab").write_bytes(b"\x01\x00")
+    with pytest.raises(ValueError, match="truncated"):
+        FastK(base).items()
 
 
 def test_star_import_succeeds():

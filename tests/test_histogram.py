@@ -1,3 +1,4 @@
+import struct
 import warnings
 
 import pytest
@@ -130,6 +131,18 @@ def test_genescope_defaults_do_not_warn(hap1_db):
 def test_genescope_rejects_instances(hap1_db):
     with pytest.raises(ValueError, match="genescope requires unique counts"):
         hap1_db.get_histogram(genescope=True, instances=True)
+
+
+def test_genescope_default_high_clamps_to_stored_high(tmp_path):
+    # Hand-written .hist with stored range [1, 500], laid out as Load_Histogram reads it:
+    # kmer, low, high, ilowcnt, ihighcnt, then counts[low..high].
+    header = struct.pack("=iiiqq", 21, 1, 500, 0, 12000)
+    counts = struct.pack("=500q", *range(1, 501))
+    (tmp_path / "short.hist").write_bytes(header + counts)
+
+    expected = {c: c for c in range(1, 500)}
+    expected[500] = 12000 // 500
+    assert FastK(tmp_path / "short").get_histogram(genescope=True) == expected
 
 
 def test_missing_histogram_raises(tmp_path):

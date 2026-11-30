@@ -86,19 +86,27 @@ def read_fasta(path):
     return seqs
 
 
-def write_fasta(path, seqs, gz=False):
+def _write_text(path, text, gz=False):
     path = Path(path)
-    lines = []
-    for i, seq in enumerate(seqs):
-        lines.append(f">read{i}")
-        lines.extend(seq[j : j + 60] for j in range(0, len(seq), 60))
-    text = "\n".join(lines) + "\n"
     if gz:
         with gzip.open(path, "wt") as f:
             f.write(text)
     else:
         path.write_text(text)
     return path
+
+
+def write_fasta(path, seqs, gz=False):
+    lines = []
+    for i, seq in enumerate(seqs):
+        lines.append(f">read{i}")
+        lines.extend(seq[j : j + 60] for j in range(0, len(seq), 60))
+    return _write_text(path, "\n".join(lines) + "\n", gz)
+
+
+def write_fastq(path, seqs, gz=False):
+    text = "".join(f"@read{i}\n{s}\n+\n{'I' * len(s)}\n" for i, s in enumerate(seqs))
+    return _write_text(path, text, gz)
 
 
 def db_files(base):
@@ -115,13 +123,18 @@ def db_files(base):
     ]
 
 
-def clone_db(src_base, dst_dir):
-    """Copy every file of a FASTK database into ``dst_dir`` under the same basename."""
+def clone_db(src_base, dst_dir, drop=()):
+    """Copy a FASTK database into ``dst_dir`` under the same basename.
+
+    Files whose names contain any string in ``drop`` are left out, so
+    ``drop=(".ktab",)`` gives a histogram-only copy.
+    """
     src_base = Path(src_base)
     dst_dir = Path(dst_dir)
     dst_dir.mkdir(parents=True, exist_ok=True)
     for f in db_files(src_base):
-        shutil.copy(f, dst_dir / f.name)
+        if not any(s in f.name for s in drop):
+            shutil.copy(f, dst_dir / f.name)
     return dst_dir / src_base.name
 
 
