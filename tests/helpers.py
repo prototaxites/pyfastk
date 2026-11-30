@@ -47,7 +47,7 @@ def instance_histogram_of(counts):
 
 
 def expected_window(hist, low, high):
-    """Expected get_histogram(low, high): cumulative sums at the two ends, exact inside."""
+    """Expected histogram(low, high): cumulative sums at the two ends, exact inside."""
     out = {c: hist[c] for c in range(low + 1, high) if hist.get(c)}
     below = sum(v for c, v in hist.items() if c <= low)
     above = sum(v for c, v in hist.items() if c >= high)

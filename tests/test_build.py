@@ -48,7 +48,7 @@ def test_histogram_only_by_default(tmp_path):
 def test_default_k_is_40(tmp_path, hap1_seq):
     db = FastK.build(HAP1, tmp_path / "default_k")
     assert db.kmer_size == 40
-    assert sum(db.get_histogram(instances=True).values()) == len(hap1_seq) - 40 + 1
+    assert sum(db.histogram(instances=True).values()) == len(hap1_seq) - 40 + 1
 
 
 def test_table_flag_writes_only_table(tmp_path, hap1_counts):
@@ -101,7 +101,7 @@ SOURCE_FORMS = {
 def test_source_forms(tmp_path, form, hap1_counts):
     db = FastK.build(form(HAP1), tmp_path / "src", k=HAP1_K, table=True)
     assert dict(db.items()) == hap1_counts
-    assert db.get_histogram() == histogram_of(hap1_counts)
+    assert db.histogram() == histogram_of(hap1_counts)
 
 
 def test_multiple_sources_are_combined(tmp_path):
@@ -399,6 +399,12 @@ def test_ktab_counts_reads_against_existing_table(tmp_path, synth, profile):
 
 def test_ktab_on_its_own_reads_matches_profile_flag(tmp_path, synth):
     db = FastK.build(synth.fasta, tmp_path / "prof", k=SYNTH_K, ktab=synth.db)
+    assert list(db.profiles()) == list(synth.db.profiles())
+
+
+def test_ktab_k_defaults_to_table_k(tmp_path, synth):
+    db = FastK.build(synth.fasta, tmp_path / "prof", ktab=synth.db)
+    assert db.kmer_size == SYNTH_K
     assert list(db.profiles()) == list(synth.db.profiles())
 
 

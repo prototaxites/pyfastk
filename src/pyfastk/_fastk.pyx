@@ -258,7 +258,7 @@ class FastK:
         raise FileNotFoundError(f"no FASTK file found for {self._path} (.hist, .ktab or .prof)")
 
     @classmethod
-    def build(cls, sources, out, *, k=40, table=False, profile=False, ktab=None,
+    def build(cls, sources, out, *, k=None, table=False, profile=False, ktab=None,
               threads=4, memory=12, tmpdir=None, compress=False):
         """Run FastK on ``sources`` to build a k-mer database and return it.
 
@@ -269,12 +269,13 @@ class FastK:
         the constructor. Existing FASTK output with the same basename may be
         overwritten.
 
-        k -- k-mer length (-k).
+        k -- k-mer length (-k). Defaults to 40, or to ktab's k-mer size when ktab is
+            given. If k is also given with ktab, it must equal ktab's k-mer size.
         table -- also write the k-mer table, needed by items(), get() and iteration (-t).
         profile -- also write the read profiles, needed by profiles() (-p).
         ktab -- a FastK instance whose existing k-mer table is used to count the
             reads for the profiles (-p:). The table is not rebuilt, so it cannot
-            be combined with table, profile is implied, and its k must equal k.
+            be combined with table, profile is implied, and k is ktab's k-mer size.
             Reads are counted as the table was built, so use the same compress
             setting. K-mers missing from the table count as zero.
         threads -- number of threads (-T).
@@ -288,10 +289,10 @@ class FastK:
         Raises FileNotFoundError if the bundled binary, a source, or the k-mer
         table of ktab is missing, ValueError if a source is empty or, for
         FASTA/FASTQ, its first read is shorter than k bases (FastK would never
-        finish on a file with no usable read, so it is not run), if ktab's
-        k differs from k, if table is combined with ktab, or if out has the
-        same basename as ktab, TypeError if ktab is not a FastK instance, and
-        RuntimeError if FastK fails.
+        finish on a file with no usable read, so it is not run), if k is given
+        with ktab and differs from ktab's k-mer size, if table is combined with
+        ktab, or if out has the same basename as ktab, TypeError if ktab is not
+        a FastK instance, and RuntimeError if FastK fails.
         """
         if isinstance(sources, (str, bytes, os.PathLike)):
             sources = [sources]
@@ -301,8 +302,6 @@ class FastK:
         for source in sources:
             if not os.path.exists(source):
                 raise FileNotFoundError(f"source file not found: {source}")
-        for source in sources:
-            _check_source(source, k)
         db = cls(out)
         if ktab is not None:
             if not isinstance(ktab, FastK):
@@ -313,8 +312,13 @@ class FastK:
                 raise ValueError(f"out must differ from ktab, which would overwrite it: {ktab._path}")
             ktab._require_ktab()
             table_k = _read_stub_header(ktab._path + ".ktab")[0]
-            if table_k != k:
-                raise ValueError(f"ktab k-mer size ({table_k}) != k ({k})")
+            if k is not None and k != table_k:
+                raise ValueError(f"k ({k}) differs from ktab's k-mer size ({table_k})")
+            k = table_k
+        elif k is None:
+            k = 40
+        for source in sources:
+            _check_source(source, k)
         fastk = _find_bundled("FastK")
 
         args = [fastk, f"-k{k}", f"-T{threads}", f"-M{memory}", f"-N{db._path}"]
@@ -390,7 +394,7 @@ class FastK:
     def _require_ktab(self):
         self._check_parts(".ktab", ("ktab",))
 
-    def get_histogram(self, low=None, high=None, instances=False, genescope=False):
+    def histogram(self, low=None, high=None, instances=False, genescope=False):
         """Return the k-mer histogram as a dict mapping coverage to count.
 
         Only coverages with a non-zero count are included. The arguments

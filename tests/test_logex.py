@@ -91,7 +91,7 @@ def test_histogram_and_table(tables, tmp_path):
         hist=HistogramOutput.HISTOGRAM_AND_TABLE,
     )
     assert (tmp_path / "h.hist").is_file()
-    assert result.get_histogram() == histogram_of(counts)
+    assert result.histogram() == histogram_of(counts)
     assert dict(result.items()) == counts
 
 
@@ -105,7 +105,7 @@ def test_only_histogram_writes_no_table(tables, tmp_path):
         hist=HistogramOutput.ONLY_HISTOGRAM,
     )
     assert _names(tmp_path) == ["h.hist"]
-    assert result.get_histogram() == histogram_of(counts)
+    assert result.histogram() == histogram_of(counts)
     with pytest.raises(FileNotFoundError):
         list(result.items())
 

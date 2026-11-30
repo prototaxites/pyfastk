@@ -18,14 +18,14 @@ def test_constructor_does_no_io(tmp_path):
 def test_accepts_str_path_and_bytes(hap1_base, hap1_db, convert):
     db = FastK(convert(hap1_base))
     assert db.kmer_size == HAP1_K
-    assert db.get_histogram() == hap1_db.get_histogram()
+    assert db.histogram() == hap1_db.histogram()
 
 
 @pytest.mark.parametrize("suffix", [".hist", ".ktab", ".prof"])
 def test_strips_trailing_suffix(hap1_base, hap1_db, suffix):
     db = FastK(str(hap1_base) + suffix)
     assert db.kmer_size == HAP1_K
-    assert db.get_histogram() == hap1_db.get_histogram()
+    assert db.histogram() == hap1_db.histogram()
     assert list(db.items()) == list(hap1_db.items())
 
 

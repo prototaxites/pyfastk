@@ -90,6 +90,6 @@ def test_reads_fail_after_delete(db):
     with pytest.raises(FileNotFoundError):
         list(dataset.items())
     with pytest.raises(FileNotFoundError):
-        dataset.get_histogram()
+        dataset.histogram()
     with pytest.raises(FileNotFoundError):
         dataset.kmer_size

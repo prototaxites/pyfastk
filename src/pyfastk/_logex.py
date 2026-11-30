@@ -27,7 +27,9 @@ _HIST_FLAGS = {
 }
 
 
-def Logex(output, expression, *tables, hist=HistogramOutput.NONE, threads=4):
+def Logex(
+    output, expression, *tables, hist=HistogramOutput.HISTOGRAM_AND_TABLE, threads=4
+):
     """Combine k-mer tables with a Logex expression and return the result as a FastK.
 
     output -- the output table name, as a str, bytes or os.PathLike. It may include
