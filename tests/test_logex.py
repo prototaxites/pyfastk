@@ -134,9 +134,9 @@ def test_hist_accepts_enum_value_string(tables, tmp_path):
     assert (tmp_path / "h.ktab").is_file()
 
 
-def test_default_hist_is_none(tables, tmp_path):
+def test_default_hist_is_histogram_and_table(tables, tmp_path):
     Logex(tmp_path / "d", "a |+ b", tables.dbs[0], tables.dbs[1])
-    assert not (tmp_path / "d.hist").exists()
+    assert (tmp_path / "d.hist").is_file()
     assert (tmp_path / "d.ktab").is_file()
 
 
@@ -228,7 +228,7 @@ def test_stale_outputs_are_removed(tables, tmp_path):
         hist=HistogramOutput.HISTOGRAM_AND_TABLE,
     )
     (tmp_path / ".s.ktab.99").touch()
-    Logex(name, "a |+ b", tables.dbs[0], tables.dbs[2])
+    Logex(name, "a |+ b", tables.dbs[0], tables.dbs[2], hist=HistogramOutput.NONE)
     assert not (tmp_path / "s.hist").exists()
     assert not (tmp_path / ".s.ktab.99").exists()
     assert dict(FastK(name).items()) == canonical_counts(
