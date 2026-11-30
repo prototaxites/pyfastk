@@ -1,0 +1,3 @@
+recursive-include FASTK *
+exclude FASTK/.git
+include src/pyfastk/_fastk.pyx

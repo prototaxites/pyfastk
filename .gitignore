@@ -1,0 +1,9 @@
+build/
+dist/
+*.egg-info/
+wheelhouse/
+__pycache__/
+.pytest_cache/
+*.so
+src/pyfastk/_fastk.c
+src/pyfastk/bin/

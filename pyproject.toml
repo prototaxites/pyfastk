@@ -1,0 +1,33 @@
+[project]
+name = "pyfastk"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Jim Downie", email = "jd42@sanger.ac.uk" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "cython>=3.3.2",
+]
+
+[build-system]
+requires = ["setuptools>=77", "Cython>=3.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+pyfastk = ["py.typed", "bin/*"]
+
+[tool.cibuildwheel]
+skip = ["*musllinux*", "*t-*"]
+test-requires = ["pytest"]
+test-command = "pytest {project}/tests -q"
+
+[tool.cibuildwheel.linux]
+before-all = "yum install -y zlib-devel bzip2-devel xz-devel libcurl-devel"
+
+[tool.cibuildwheel.macos]
+environment = { MACOSX_DEPLOYMENT_TARGET = "11.0" }
