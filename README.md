@@ -4,7 +4,11 @@ A set of Python bindings for [FastK](https://github.com/thegenemyers/FASTK).
 
 ## Installation
 
-TBD
+pyfastk is available on pip:
+
+```
+pip install pyfastk
+```
 
 ## Usage
 
