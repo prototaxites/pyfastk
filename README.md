@@ -51,3 +51,9 @@ tbl2 = FastK("/path/to/table2")
 ## hist options: none, only_histogram, histogram_and_table (default histogram_and_table)
 logex_out = Logex("out", "A |+ B", tbl1, tbl2, hist="histogram_and_table")
 ```
+
+## Licence and third-party code
+
+pyfastk is made available under the MIT licence. See [LICENSE](LICENSE) for details.
+
+Built wheels include the FastK binaries (`FastK`, `Fastrm` and `Logex`), which are built from the FASTK source code. FASTK is Copyright (c) 2020 Dr. Eugene W. Myers and is distributed under the BSD 3-Clause licence. The full text is in [FASTK/LICENSE](FASTK/LICENSE).
