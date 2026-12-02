@@ -60,4 +60,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Verify matrix succeeded
-        run: test "${{ needs.uv-example.result }}" = "success"
+        run: test "${{ needs.run-pytest.result }}" = "success"
