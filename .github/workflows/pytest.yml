@@ -10,7 +10,7 @@ on:
 
 jobs:
   uv-example:
-    name: python
+    name: pytest
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
