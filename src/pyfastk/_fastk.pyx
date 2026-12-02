@@ -275,6 +275,11 @@ class FastK:
                 return _read_stub_header(self._path + suffix)[0]
         raise FileNotFoundError(f"no FASTK file found for {self._path} (.hist, .ktab or .prof)")
 
+    @property
+    def basename(self):
+        """The database name without its directory or .hist, .ktab or .prof suffix."""
+        return self._root
+
     @classmethod
     def build(cls, sources, out, *, k=None, table=False, profile=False, ktab=None,
               threads=4, memory=12, tmpdir=None, compress=False):

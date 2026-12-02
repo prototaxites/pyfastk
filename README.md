@@ -28,6 +28,7 @@ ref_obj = FastK("/path/to/reads_fastk")
 prof_obj = FastK.build("/path/to/input.fasta", "/path/to/output/base", threads=8, ktab=ref_obj)
 
 fk_obj.kmer_size ## returns the k-mer size of the table
+fk_obj.basename ## returns the database name without its directory or .hist, .ktab or .prof suffix
 len(fk_obj) ## returns the number of unique k-mers in the table
 fk_obj.items() ## streaming view of (kmer: str, count: int) pairs in alphabetical k-mer order; kmers are lowercase
 fk_obj.keys() ## streaming view of the k-mers, in the same order
