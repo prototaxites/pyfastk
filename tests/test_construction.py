@@ -39,6 +39,11 @@ def test_kmer_size_from_single_file(hap1_base, tmp_path, suffix):
     assert FastK(dst_dir / "only").kmer_size == HAP1_K
 
 
+@pytest.mark.parametrize("suffix", ["", ".hist", ".ktab", ".prof"])
+def test_basename_strips_directory_and_suffix(tmp_path, suffix):
+    assert FastK(tmp_path / ("sample" + suffix)).basename == "sample"
+
+
 def test_kmer_size_without_any_file_raises(tmp_path):
     with pytest.raises(FileNotFoundError):
         FastK(tmp_path / "missing").kmer_size

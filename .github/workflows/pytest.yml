@@ -9,8 +9,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  uv-example:
-    name: python
+  run-pytest:
+    name: pytest
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -52,3 +52,12 @@ jobs:
       - name: Run tests
         run: |
           uv run pytest tests
+
+  tests-passed:
+    name: Pytest completes
+    if: always()
+    needs: [run-pytest]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify matrix succeeded
+        run: test "${{ needs.run-pytest.result }}" = "success"

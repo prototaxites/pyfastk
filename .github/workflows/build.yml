@@ -55,3 +55,15 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/work" -w /work python:3.12-slim \
             sh -c "pip install -q pytest wheelhouse/*cp312*manylinux*x86_64.whl && pytest tests -q"
+
+  built-and-tested:
+    name: Check builds and runs
+    if: always()
+    needs: [sdist, wheels, test-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify all jobs succeeded
+        run: |
+          test "${{ needs.sdist.result }}" = "success"
+          test "${{ needs.wheels.result }}" = "success"
+          test "${{ needs.test-linux.result }}" = "success"
